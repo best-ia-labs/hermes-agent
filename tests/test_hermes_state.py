@@ -1088,6 +1088,38 @@ class TestFTS5Search:
         assert '"sp_new"' in result
         assert '血管瘤' in result
 
+    def test_search_works_when_sessiondb_opened_read_only(self, tmp_path):
+        """Regression: hermes-gpt sidecar and cross-profile search open
+        SessionDB(read_only=True). The read-only branch must still surface
+        FTS5 results so search_messages() does not silently return [].
+
+        Before the fix, ``read_only=True`` skipped the FTS probe entirely,
+        leaving ``_fts_enabled=False``; ``search_messages`` then short-circuited
+        to ``[]`` on every query. This is the silent-failure mode the user
+        reported as "tool responds, but says no matches" — for ALL queries,
+        not just the title-and-implicit-AND case.
+        """
+        db_path = tmp_path / "state.db"
+        writer = SessionDB(db_path=db_path)
+        try:
+            writer.create_session(session_id="s1", source="cli")
+            writer.append_message("s1", role="user", content="How do I deploy with Docker?")
+            writer.append_message("s1", role="assistant", content="Use docker compose up.")
+        finally:
+            writer.close()
+
+        reader = SessionDB(db_path=db_path, read_only=True)
+        try:
+            assert reader._fts_enabled is True, (
+                "read_only=True must probe the existing FTS5 table and enable "
+                "FTS5 search — otherwise cross-profile / hermes-gpt callers "
+                "get [] on every query."
+            )
+            results = reader.search_messages("docker")
+            assert len(results) == 2
+        finally:
+            reader.close()
+
 
 # =========================================================================
 # CJK (Chinese/Japanese/Korean) LIKE fallback

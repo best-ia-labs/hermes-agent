@@ -704,6 +704,12 @@ class SessionDB:
                     isolation_level=None,
                 )
                 self._conn.row_factory = sqlite3.Row
+                # Probe for existing FTS5 tables — SELECT-only, no DDL, no
+                # write lock.  Without this, search_messages() silently
+                # returns [] because _fts_enabled stays False.  This hit
+                # hermes-gpt (read_only=True) and cross-profile aggregation.
+                if self._fts_table_probe(self._conn.cursor(), "messages_fts") is True:
+                    self._fts_enabled = True
                 return
 
             self.db_path.parent.mkdir(parents=True, exist_ok=True)
